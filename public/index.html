@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>mokori-admin｜管理</title>
+<style>
+  :root{
+    --bg:#0b1220; --panel:#111c30; --panel2:#0e1728; --line:#233149; --ink:#e6edf7;
+    --muted:#8ba0bd; --accent:#58a6ff; --blue:#2f81f7; --yellow:#e3b341; --red:#f85149;
+    --ok:#3fb950;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;background:var(--bg);color:var(--ink);}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:14px;line-height:1.6;
+       max-width:760px;margin:0 auto;padding:14px 12px 40px;}
+  h1{font-size:18px;margin:0 0 2px;display:flex;align-items:center;gap:7px;}
+  .sub{color:var(--muted);font-size:11.5px;}
+  .row-between{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px;}
+  .btn{border:1px solid var(--line);background:#16233a;color:#cfe0f7;border-radius:10px;padding:8px 12px;font-size:12.5px;
+       font-weight:700;cursor:pointer;}
+  .btn:active{background:#1e2f4d;}
+  .btn[disabled]{opacity:.5;}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#04121f;}
+  .btn.ghost{background:transparent;}
+  .btn.danger{background:#3a1d1d;border-color:#5a2a2a;color:#ffb4ab;}
+  input,textarea,select{font-family:inherit;font-size:13px;}
+  .field{display:block;margin-bottom:10px;}
+  .field > span{display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;font-weight:700;}
+  input[type=text],input[type=password],textarea,select{
+    width:100%;background:#0c1626;border:1px solid var(--line);border-radius:10px;color:var(--ink);
+    padding:10px 12px;outline:none;
+  }
+  textarea{min-height:150px;resize:vertical;line-height:1.55;}
+  textarea.code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;min-height:300px;}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px;}
+  .card h2{font-size:13px;margin:0 0 10px;color:#9fb4d1;letter-spacing:.4px;}
+  .tabs{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;scrollbar-width:none;}
+  .tab{white-space:nowrap;padding:8px 13px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);
+       color:#b9c8dd;font-size:12.5px;font-weight:700;cursor:pointer;}
+  .tab.on{background:var(--accent);border-color:var(--accent);color:#04121f;}
+  .hidden{display:none !important;}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;padding:5px 10px;border-radius:999px;
+        background:#0d1a2c;border:1px solid var(--line);}
+  .dot{width:10px;height:10px;border-radius:50%;display:inline-block;}
+  .dot.blue{background:var(--blue);box-shadow:0 0 8px var(--blue);}
+  .dot.yellow{background:var(--yellow);box-shadow:0 0 8px var(--yellow);}
+  .dot.red{background:var(--red);box-shadow:0 0 8px var(--red);}
+  .dot.gray{background:#48566b;}
+  .levels{display:flex;gap:8px;margin-bottom:10px;}
+  .level{flex:1;text-align:center;padding:10px 6px;border-radius:12px;border:1px solid var(--line);background:#0c1626;
+         font-size:12.5px;font-weight:800;cursor:pointer;}
+  .level.on{outline:2px solid var(--accent);}
+  .level[data-level=info]{color:#9fd0ff;}
+  .level[data-level=warn]{color:#f2d79a;}
+  .level[data-level=down]{color:#ffb4ab;}
+  .switch{display:flex;align-items:center;gap:10px;margin-bottom:10px;}
+  .switch input{width:auto;transform:scale(1.3);}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:#16233a;border:1px solid var(--line);
+         color:#e6edf7;padding:10px 16px;border-radius:12px;font-size:12.5px;opacity:0;transition:.2s;pointer-events:none;z-index:50;}
+  .toast.show{opacity:1;}
+  .list{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:#0c1626;}
+  .item{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;border-top:1px solid #17233a;font-size:12.5px;cursor:pointer;}
+  .item:first-child{border-top:0;}
+  .item:active{background:#13233c;}
+  .item .meta{color:var(--muted);font-size:11px;white-space:nowrap;}
+  .item.dir{color:#a9c7ea;font-weight:700;}
+  .crumb{font-size:11.5px;color:var(--muted);margin-bottom:6px;word-break:break-all;}
+  .note{font-size:11.5px;color:var(--muted);}
+  .err{color:#ffb4ab;}
+  code{background:#0c1626;border:1px solid var(--line);border-radius:6px;padding:1px 5px;font-size:12px;}
+  .noticePreview{border-radius:12px;padding:10px 93x;padding:10px 12px;font-size:12.5px;font-weight:700;margin-top:8px;}
+  .noticePreview.info{background:#0f2743;border:1px solid #1d4d7a;color:#9fd0ff;}
+  .noticePreview.warn{background:#2a2413;border:1px solid #4a3f1d;color:#f2d79a;}
+  .noticePreview.down{background:#2a1414;border:1px solid #5a2323;color:#ffb4ab;}
+</style>
+</head>
+<body>
+
+<div class="row-between">
+  <div>
+    <h1>🛠 mokori-admin</h1>
+    <div class="sub" id="whoami">確認中…</div>
+  </div>
+  <div style="display:flex; gap:6px;">
+    <button class="btn ghost" id="logoutBtn" style="display:none;">ログアウト</button>
+  </div>
+</div>
+
+<!-- ログイン -->
+<div class="card" id="loginCard">
+  <h2>「かも」でログイン</h2>
+  <label class="field"><span>ユーザー名</span><input type="text" id="loginUser" autocomplete="username" placeholder="かも"></label>
+  <label class="field"><span>パスワード</span><input type="password" id="loginPass" autocomplete="current-password"></label>
+  <button class="btn primary" id="loginBtn">ログイン</button>
+  <p class="note" style="margin:10px 0 0;">
+    認証は mokori01 のログインを使います。mokori01 が落ちているときは、すでにログインしたことのある端末でのみ、
+    そのまま管理画面を使えます。
+  </p>
+  <p class="note err" id="loginErr" style="margin:6px 0 0;"></p>
+</div>
+
+<!-- 本体 -->
+<div id="app" class="hidden">
+  <div class="tabs">
+    <div class="tab on" data-tab="notice">📢 緊急お知らせ</div>
+    <div class="tab" data-tab="status">🛰 稼働状況</div>
+    <div class="tab" data-tab="code">💻 コード編集</div>
+    <div class="tab" data-tab="full">👑 全機能</div>
+  </div>
+
+  <!-- 緊急お知らせ -->
+  <section id="tab-notice">
+    <div class="card">
+      <h2>いま出ているお知らせ</h2>
+      <div id="currentNotice" class="pill"><span class="dot gray"></span>読み込み中…</div>
+      <div id="noticePreview" class="noticePreview info hidden"></div>
+    </div>
+
+    <div class="card">
+      <h2>お知らせを出す / 消す</h2>
+      <div class="switch">
+        <input type="checkbox" id="noticeActive">
+        <label for="noticeActive" style="font-weight:700;">表示する（ON）</label>
+      </div>
+
+      <div class="levels">
+        <div class="level" data-level="info">🔵 青（ふつう）</div>
+        <div class="level" data-level="warn">🟡 黄（注意）</div>
+        <div class="level" data-level="down">🔴 赤（停止）</div>
+      </div>
+
+      <label class="field"><span>見出し（任意）</span><input type="text" id="noticeTitle" maxlength="80" placeholder="サーバーが止まっています"></label>
+      <label class="field"><span>本文</span><textarea id="noticeMessage" maxlength="600" style="min-height:110px;" placeholder="いまもこりがつながりません。少し待ってから開き直してください。"></textarea></label>
+      <button class="btn primary" id="saveNoticeBtn">保存する</button>
+      <p class="note" style="margin:8px 0 0;">
+        mokori01 が落ちていても、この画面から出せます。保存先はこのサイト（＋GitHubの notice.json）で、
+        <code>GET /api/notice</code> が CORS 全許可で返します。
+      </p>
+      <p class="note" id="saveResult"></p>
+    </div>
+  </section>
+
+  <!-- 稼働状況 -->
+  <section id="tab-status" class="hidden">
+    <div class="card">
+      <h2>mokori01 の状態</h2>
+      <div id="mokoriStatus" class="pill"><span class="dot gray"></span>確認中…</div>
+      <div id="mokoriDetail" class="note" style="margin-top:8px;"></div>
+      <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+        <button class="btn" id="recheckBtn">再チェック</button>
+        <a class="btn ghost" href="https://mokori01.onrender.com/status.html" target="_blank" rel="noopener" style="text-decoration:none;">もこりの稼働状況を見る</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>このサイト</h2>
+      <div id="selfInfo" class="note"></div>
+    </div>
+  </section>
+
+  <!-- コード編集 -->
+  <section id="tab-code" class="hidden">
+    <div class="card">
+      <h2>リポジトリ</h2>
+      <select id="repoSelect"></select>
+      <div class="crumb" id="crumb" style="margin-top:8px;">/</div>
+      <div class="list" id="fileList"></div>
+    </div>
+
+    <div class="card" id="editorCard" style="display:none;">
+      <h2 id="editorTitle">ファイル</h2>
+      <label class="field"><span>内容（UTF-8）</span><textarea id="editor" class="code" spellcheck="false"></textarea></label>
+      <label class="field"><span>コミットメッセージ</span><input type="text" id="commitMsg" placeholder="fix: ○○を直した"></label>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn primary" id="commitBtn">保存してデプロイ</button>
+        <button class="btn ghost" id="cancelEditBtn">閉じる</button>
+      </div>
+      <p class="note" style="margin:8px 0 0;">GitHubにコミットします。Render の Auto-Deploy が ON なら、そのあと自動でデプロイされます。</p>
+      <p class="note err" id="commitResult"></p>
+    </div>
+  </section>
+
+  <!-- 全機能 -->
+  <section id="tab-full" class="hidden">
+    <div class="card">
+      <h2>mokori01 の管理画面（全機能）</h2>
+      <p class="note">BAN・停止・予備サーバー・お知らせなどを、もこり本体の管理画面でまとめて変えられます。mokori01 が動いているときだけ開けます。</p>
+      <a class="btn primary" href="/full" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block;margin-top:8px;">管理画面を開く</a>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { notice: null, level: "info", repo: "", path: "", currentFile: null, loggedIn: false };
+
+  function toast(text) {
+    var el = $("toast");
+    el.textContent = text;
+    el.classList.add("show");
+    setTimeout(function () { el.classList.remove("show"); }, 2200);
+  }
+  function api(path, opts) {
+    opts = opts || {};
+    return fetch(path, {
+      method: opts.method || "GET",
+      headers: { "Content-Type": "application/json" },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      credentials: "same-origin",
+      cache: "no-store"
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) { j.__status = r.status; }
+        return j;
+      });
+    });
+  }
+
+  // ---------- ログイン ----------
+  function showLogin(msg) {
+    state.loggedIn = false;
+    $("loginCard").classList.remove("hidden");
+    $("app").classList.add("hidden");
+    $("logoutBtn").style.display = "none";
+    $("whoami").textContent = "ログインしていません";
+    if (msg) $("loginErr").textContent = msg;
+  }
+  function showApp(username) {
+    state.loggedIn = true;
+    $("loginCard").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    $("logoutBtn").style.display = "inline-block";
+    $("whoami").textContent = (username || "管理者") + " としてログイン中";
+    loadNotice();
+    checkMokori();
+  }
+
+  $("loginBtn").addEventListener("click", function () {
+    var u = $("loginUser").value.trim();
+    var p = $("loginPass").value;
+    if (!u || !p) { $("loginErr").textContent = "ユーザー名とパスワードを入れてください。"; return; }
+    $("loginBtn").disabled = true;
+    $("loginErr").textContent = "";
+    api("/api/login", { method: "POST", body: { username: u, password: p } })
+      .then(function (j) {
+        $("loginBtn").disabled = false;
+        if (j.ok) { $("loginPass").value = ""; showApp(j.username); }
+        else $("loginErr").textContent = j.error || "ログインに失敗しました。";
+      })
+      .catch(function (e) {
+        $("loginBtn").disabled = false;
+        $("loginErr").textContent = "通信できませんでした: " + e.message;
+      });
+  });
+
+  $("logoutBtn").addEventListener("click", function () {
+    api("/api/logout", { method: "POST" }).then(function () { showLogin(); });
+  });
+
+  // ---------- タブ ----------
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
+    t.addEventListener("click", function () {
+      Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (x) { x.classList.remove("on"); });
+      t.classList.add("on");
+      ["notice", "status", "code", "full"].forEach(function (k) {
+        $("tab-" + k).classList.add("hidden");
+      });
+      $("tab-" + t.dataset.tab).classList.remove("hidden");
+      if (t.dataset.tab === "code" && !$("repoSelect").options.length) loadRepos();
+      if (t.dataset.tab === "status") checkMokori();
+    });
+  });
+
+  // ---------- お知らせ ----------
+  function lampOfLevel(level) { return level === "down" ? "red" : level === "warn" ? "yellow" : "blue"; }
+
+  function loadNotice() {
+    api("/api/notice").then(function (j) {
+      state.notice = j;
+      state.level = j.level || "info";
+      $("noticeActive").checked = !!j.active;
+      $("noticeTitle").value = j.title || "";
+      $("noticeMessage").value = j.message || "";
+      paintLevels();
+      renderCurrent();
+    });
+  }
+
+  function renderCurrent() {
+    var n = state.notice || {};
+    var el = $("currentNotice");
+    var prev = $("noticePreview");
+    if (n.active && (n.message || n.title)) {
+      el.innerHTML = '<span class="dot ' + lampOfLevel(n.level) + '"></span>' +
+        (n.level === "down" ? "赤" : n.level === "warn" ? "黄" : "青") + "で表示中";
+      prev.classList.remove("hidden");
+      prev.className = "noticePreview " + (n.level || "info");
+      prev.textContent = (n.title ? n.title + "｜" : "") + (n.message || "");
+    } else {
+      el.innerHTML = '<span class="dot gray"></span>いまは出していません';
+      prev.classList.add("hidden");
+    }
+  }
+
+  function paintLevels() {
+    Array.prototype.forEach.call(document.querySelectorAll(".level"), function (l) {
+      l.classList.toggle("on", l.dataset.level === state.level);
+    });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".level"), function (l) {
+    l.addEventListener("click", function () {
+      state.level = l.dataset.level;
+      paintLevels();
+      var prev = $("noticePreview");
+      prev.classList.remove("hidden");
+      prev.className = "noticePreview " + state.level;
+      prev.textContent = ($("noticeTitle").value ? $("noticeTitle").value + "｜" : "") + ($("noticeMessage").value || "（本文）");
+    });
+  });
+
+  $("saveNoticeBtn").addEventListener("click", function () {
+    var body = {
+      active: $("noticeActive").checked,
+      level: state.level,
+      title: $("noticeTitle").value.trim(),
+      message: $("noticeMessage").value.trim()
+    };
+    if (body.active && !body.message) {
+      $("saveResult").textContent = "本文を入れてください。";
+      return;
+    }
+    $("saveNoticeBtn").disabled = true;
+    api("/api/notice", { method: "POST", body: body })
+      .then(function (j) {
+        $("saveNoticeBtn").disabled = false;
+        if (j.ok) {
+          state.notice = j.notice;
+          renderCurrent();
+          $("saveResult").textContent = "保存しました。" + (j.saved && j.saved.github ? "（GitHubにも保存）" : "（このサーバーに保存）");
+          toast("お知らせを保存しました");
+        } else {
+          $("saveResult").textContent = j.error || "保存に失敗しました。";
+        }
+      })
+      .catch(function (e) {
+        $("saveNoticeBtn").disabled = false;
+        $("saveResult").textContent = "通信できませんでした: " + e.message;
+      });
+  });
+
+  // ---------- 稼働状況 ----------
+  function checkMokori() {
+    api("/api/mokori/status").then(function (j) {
+      var el = $("mokoriStatus");
+      if (j.up) {
+        el.innerHTML = '<span class="dot blue"></span>mokori01 は動いています（' + (j.ms || 0) + " ms）";
+      } else {
+        el.innerHTML = '<span class="dot red"></span>mokori01 につながりません（HTTP ' + (j.status || 0) + "）";
+      }
+      var h = j.health || {};
+      $("mokoriDetail").textContent = j.up
+        ? "登録: " + (h.registrationOpen ? "受付中" : "停止中") + " / メンテ: " + (h.maintenance ? "中" : "なし") +
+          " / DB: " + (h.dbOk === false ? "停止" : h.dbDegraded ? "混雑" : "OK") + " / Uptime " + Math.round((h.uptimeSec || 0) / 60) + "分"
+        : "落ちているときは、このサイトの「緊急お知らせ」だけが使えます。";
+    });
+    api("/api/health").then(function (j) {
+      $("selfInfo").textContent = "このサイト: " + location.host + " / お知らせ最終更新: " + (j.noticeAt || "まだなし") +
+        " / GitHub: " + (j.github && j.github.configured ? "設定済み" : "未設定（コード編集は使えません）");
+    });
+  }
+  $("recheckBtn").addEventListener("click", checkMokori);
+
+  // ---------- コード編集 ----------
+  function loadRepos() {
+    api("/api/github/repos").then(function (j) {
+      var sel = $("repoSelect");
+      sel.innerHTML = "";
+      if (!j.ok) {
+        $("fileList").innerHTML = '<div class="item"><span class="err">' + (j.error || "取得できませんでした") + "</span></div>";
+        if (j.howTo) {
+          $("fileList").innerHTML += '<div class="item" style="display:block;cursor:default"><div class="note">' +
+            j.howTo.map(function (h) { return "・" + h; }).join("<br>") + "</div></div>";
+        }
+        return;
+      }
+      (j.repos || []).forEach(function (r) {
+        var o = document.createElement("option");
+        o.value = r.repo;
+        o.textContent = r.repo + (r.ok === false ? "（見えません）" : "");
+        sel.appendChild(o);
+      });
+      if (j.repos && j.repos.length) {
+        state.repo = j.repos[0].repo;
+        loadTree("");
+      }
+    });
+  }
+
+  function loadTree(path) {
+    state.path = path || "";
+    $("crumb").textContent = "/" + state.repo + "/" + state.path;
+    $("editorCard").style.display = "none";
+    api("/api/github/tree?repo=" + encodeURIComponent(state.repo) + "&path=" + encodeURIComponent(state.path))
+      .then(function (j) {
+        var box = $("fileList");
+        box.innerHTML = "";
+        if (!j.ok) {
+          box.innerHTML = '<div class="item"><span class="err">' + (j.error || "取得できませんでした") + "</span></div>";
+          return;
+        }
+        if (state.path) {
+          var up = document.createElement("div");
+          up.className = "item dir";
+          up.innerHTML = "<span>⬆ 上のフォルダ</span><span class='meta'>..</span>";
+          up.addEventListener("click", function () {
+            var parts = state.path.split("/").filter(Boolean);
+            parts.pop();
+            loadTree(parts.join("/"));
+          });
+          box.appendChild(up);
+        }
+        (j.items || []).forEach(function (it) {
+          var d = document.createElement("div");
+          d.className = "item" + (it.type === "dir" ? " dir" : "");
+          var icon = it.type === "dir" ? "📁 " : it.editable ? "📝 " : "📄 ";
+          d.innerHTML = "<span>" + icon + it.name + "</span><span class='meta'>" +
+            (it.type === "dir" ? "" : (it.size || 0) + " B") + "</span>";
+          d.addEventListener("click", function () {
+            if (it.type === "dir") loadTree(it.path);
+            else if (it.editable) openFile(it.path);
+            else toast("この種類のファイルは編集できません");
+          });
+          box.appendChild(d);
+        });
+        if (!(j.items || []).length) {
+          box.innerHTML = '<div class="item"><span class="note">空のフォルダです</span></div>';
+        }
+      });
+  }
+
+  function openFile(path) {
+    api("/api/github/file?repo=" + encodeURIComponent(state.repo) + "&path=" + encodeURIComponent(path))
+      .then(function (j) {
+        if (!j.ok) { toast(j.error || "開けませんでした"); return; }
+        state.currentFile = j;
+        $("editorCard").style.display = "block";
+        $("editorTitle").textContent = j.path;
+        $("editor").value = j.content;
+        $("commitMsg").value = "";
+        $("commitResult").textContent = "";
+        $("editorCard").scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+  }
+
+  $("repoSelect").addEventListener("change", function () {
+    state.repo = $("repoSelect").value;
+    loadTree("");
+  });
+
+  $("cancelEditBtn").addEventListener("click", function () {
+    $("editorCard").style.display = "none";
+    state.currentFile = null;
+  });
+
+  $("commitBtn").addEventListener("click", function () {
+    if (!state.currentFile) return;
+    var msg = $("commitMsg").value.trim();
+    if (msg.length < 3) { $("commitResult").textContent = "コミットメッセージを入れてください。"; return; }
+    $("commitBtn").disabled = true;
+    $("commitResult").textContent = "保存しています…";
+    api("/api/github/commit", {
+      method: "POST",
+      body: {
+        repo: state.repo,
+        path: state.currentFile.path,
+        sha: state.currentFile.sha,
+        content: $("editor").value,
+        message: msg
+      }
+    }).then(function (j) {
+      $("commitBtn").disabled = false;
+      if (j.ok) {
+        $("commitResult").textContent = "保存しました（commit " + String(j.commit).slice(0, 7) + "）。" + (j.note || "");
+        toast("保存しました");
+      } else {
+        $("commitResult").textContent = "失敗: " + (j.error || "") + (j.detail ? " / " + j.detail : "");
+      }
+    }).catch(function (e) {
+      $("commitBtn").disabled = false;
+      $("commitResult").textContent = "通信できませんでした: " + e.message;
+    });
+  });
+
+  // ---------- 起動 ----------
+  api("/api/whoami").then(function (j) {
+    if (j.ok) showApp(j.username);
+    else showLogin();
+  });
+})();
+</script>
+</body>
+</html>

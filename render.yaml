@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: mokori-admin
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: MOKORI_BASE
+        value: https://mokori01.onrender.com
+      # 「かも」のログインは mokori01 の /api/login で確認する
+      - key: MOKORI_FIREBASE_API_KEY
+        sync: false
+      # コード編集（GitHub API）。ブラウザには絶対に出さない
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPOS
+        value: mokori,myyajuu,radiation-quiz,mokori-admin
+      - key: SESSION_SECRET
+        generateValue: true

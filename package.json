@@ -1,0 +1,17 @@
+{
+  "name": "mokori-admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "もこりの管理サイト（mokori01が落ちていても緊急お知らせを出す／コード編集＆デプロイ）",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/smoke.test.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
