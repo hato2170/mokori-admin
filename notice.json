@@ -1,0 +1,8 @@
+{
+  "active": true,
+  "level": "down",
+  "title": "動作確認",
+  "message": "緊急お知らせの表示テスト中です（数分で消えます）。",
+  "updatedAt": "2026-11-30T14:45:00.000Z",
+  "by": "setup-check"
+}
