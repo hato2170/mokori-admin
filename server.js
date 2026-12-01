@@ -13,8 +13,37 @@ const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
+// 本体が落ちているときの直接認証に使う（install に失敗してもお知らせ・コード編集は動かす）
+let admin = null;
+let bcrypt = null;
+try {
+  admin = require("firebase-admin");
+} catch (e) {
+  console.warn("[mokori-admin] firebase-admin を読み込めません:", e.message);
+}
+try {
+  bcrypt = require("bcryptjs");
+} catch (e) {
+  console.warn("[mokori-admin] bcryptjs を読み込めません:", e.message);
+}
+const { createDirectAuth } = require("./lib/direct-auth");
+const { createBaseClient } = require("./lib/login-fallback");
+
 const PORT = process.env.PORT || 10000;
 const MOKORI_BASE = (process.env.MOKORI_BASE || "https://mokori01.onrender.com").replace(/\/+$/, "");
+// ログイン・中継の候補（先頭から順に試す）。MOKORI_BASE のあとに MOKORI_MIRRORS。
+// MOKORI_MIRRORS を空文字で設定すると予備なし（既定は mokori02 / filterexit）。
+const MOKORI_MIRRORS_RAW = process.env.MOKORI_MIRRORS;
+const MOKORI_MIRRORS = MOKORI_MIRRORS_RAW === undefined
+  ? "https://mokori02.onrender.com,https://filterexit.onrender.com"
+  : MOKORI_MIRRORS_RAW;
+const MOKORI_BASES = [
+  MOKORI_BASE,
+  ...String(MOKORI_MIRRORS)
+    .split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter(Boolean)
+].filter((b, i, arr) => b && arr.indexOf(b) === i);
 const FIREBASE_API_KEY = process.env.MOKORI_FIREBASE_API_KEY || "AIzaSyAXv7r2M0q22JLa0s4XcpPomf-KW19CPPE";
 const KAMO_ADMIN_UID = process.env.KAMO_ADMIN_UID || "uaqnYMGGkjbgXWMauTxcrUXUOX13";
 // ⚠ 2026-12-01: 名前（かも/hato2170）で管理者を判定するのをやめた。
@@ -42,8 +71,39 @@ const GITHUB_REPOS = String(
 
 const NOTICE_FILE = process.env.NOTICE_FILE || path.join("/tmp", "mokori-admin-notice.json");
 
+// ------------------------------------------------------------
+// 🆘 本体が落ちているときの直接認証（Firestore の users/{uid}.passwordHash を照合）
+//    FIREBASE_SERVICE_ACCOUNT が無いときは何もせず、これまで通り 503 を返す。
+// ------------------------------------------------------------
+let directAuth = null;
+let firebaseAuth = null;
+if (admin && bcrypt && process.env.FIREBASE_SERVICE_ACCOUNT) {
+  try {
+    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+    if (!admin.apps.length) {
+      admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+    }
+    const firestore = admin.firestore();
+    firebaseAuth = admin.auth();
+    directAuth = createDirectAuth({
+      firestore,
+      bcrypt,
+      adminUids: [KAMO_ADMIN_UID, ...ADMIN_UIDS]
+    });
+    console.log("[mokori-admin] 直接認証: 有効（本体が全滅しても管理者はログインできます）");
+  } catch (e) {
+    directAuth = null;
+    firebaseAuth = null;
+    console.warn("[mokori-admin] 直接認証の設定に失敗:", e.message);
+  }
+} else {
+  console.warn("[mokori-admin] 直接認証: 無効（FIREBASE_SERVICE_ACCOUNT 未設定、またはモジュール不足）");
+}
+
+const baseClient = createBaseClient({ bases: MOKORI_BASES, timeoutMs: 8000 });
+
 console.log("[mokori-admin] boot");
-console.log(`[mokori-admin] mokori01 = ${MOKORI_BASE}`);
+console.log(`[mokori-admin] ログイン候補 = ${MOKORI_BASES.join(" → ")}`);
 console.log(`[mokori-admin] GITHUB_TOKEN = ${GITHUB_TOKEN ? "設定済み" : "未設定（コード編集は使えません）"}`);
 
 // ------------------------------------------------------------
@@ -157,6 +217,14 @@ function issueSid(payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   return `${sid}.${body}.${sign(body)}`;
 }
+function setSessionCookie(req, res, sid) {
+  res.setHeader(
+    "Set-Cookie",
+    `mka_session=${encodeURIComponent(sid)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(
+      SESSION_TTL_MS / 1000
+    )}${req.headers["x-forwarded-proto"] === "https" ? "; Secure" : ""}`
+  );
+}
 function readSid(cookieHeader) {
   const m = /(?:^|;\s*)mka_session=([^;]+)/.exec(String(cookieHeader || ""));
   if (!m) return null;
@@ -197,26 +265,74 @@ async function exchangeCustomToken(customToken) {
   return { idToken: j.idToken, expiresIn: Number(j.expiresIn || 3600) };
 }
 
-async function mokoriLogin(username, password) {
-  const r = await fetch(`${MOKORI_BASE}/api/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
-    signal: AbortSignal.timeout(20000)
-  });
-  const j = await r.json().catch(() => ({}));
-  return { ok: r.ok, status: r.status, body: j };
+function uidFromIdToken(idToken) {
+  // Googleから受け取ったIDトークンの payload から uid を読む（自分で交換したもの）
+  try {
+    const payload = JSON.parse(Buffer.from(String(idToken).split(".")[1], "base64url").toString("utf8"));
+    return payload.user_id || payload.sub || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// 本体側の管理者判定も一応見る。ただし「通信できない」だけなら uid 判定を信じる
+// （filterexit には /api/admin/summary が無いため）。
+async function remoteAdminCheck(base, idToken) {
+  try {
+    const r = await fetch(`${base}/api/admin/summary`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(6000)
+    });
+    return { status: r.status, forbidden: r.status === 403 };
+  } catch (_) {
+    return { status: 0, forbidden: false };
+  }
+}
+
+// --- ログインの連打対策（同じ相手・同じ名前で10分に10回まで） ---
+const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+const loginFailures = new Map(); // `${ip}|${username}` -> [timestamp, ...]
+
+function loginAttemptKey(req, username) {
+  return `${req.ip || req.socket.remoteAddress || "?"}|${String(username).toLowerCase()}`;
+}
+function loginRateLimited(req, username) {
+  const key = loginAttemptKey(req, username);
+  const now = Date.now();
+  const times = (loginFailures.get(key) || []).filter((t) => now - t < LOGIN_WINDOW_MS);
+  if (times.length) loginFailures.set(key, times);
+  else loginFailures.delete(key);
+  return times.length >= LOGIN_MAX_FAILURES ? times : null;
+}
+function noteLoginFailure(req, username) {
+  const key = loginAttemptKey(req, username);
+  const now = Date.now();
+  const times = (loginFailures.get(key) || []).filter((t) => now - t < LOGIN_WINDOW_MS);
+  times.push(now);
+  loginFailures.set(key, times);
+  if (loginFailures.size > 2000) {
+    const oldest = loginFailures.keys().next().value;
+    loginFailures.delete(oldest);
+  }
+}
+function clearLoginFailures(req, username) {
+  loginFailures.delete(loginAttemptKey(req, username));
 }
 
 async function refreshIdToken(s) {
-  // mokori01 の署名セッションから、ログイントークンをもらい直す
-  const r = await fetch(`${MOKORI_BASE}/api/session/refresh`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session: s.sessionBlob }),
-    signal: AbortSignal.timeout(15000)
-  });
-  const j = await r.json().catch(() => ({}));
+  // 本体の署名セッションから、ログイントークンをもらい直す（mokori01 → 予備の順）
+  if (!s || !s.sessionBlob) throw new Error("セッションがありません。");
+  const r = await baseClient.firstOk(
+    "/api/session/refresh",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session: s.sessionBlob })
+    },
+    15000
+  );
+  const j = r.ok ? await r.response.json().catch(() => ({})) : {};
   if (!r.ok || !j.token) throw new Error(j.error || "セッションの復帰に失敗しました。");
   const t = await exchangeCustomToken(j.token);
   s.idToken = t.idToken;
@@ -306,6 +422,7 @@ async function ghGet(repo, p) {
 // ------------------------------------------------------------
 const app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", 1); // Render の背後で req.ip を正しく取る（連打対策のため）
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public"), { extensions: ["html"] }));
 
@@ -314,6 +431,8 @@ app.get("/api/health", (req, res) => {
     ok: true,
     service: "mokori-admin",
     mokoriBase: MOKORI_BASE,
+    loginBases: MOKORI_BASES,
+    auth: { direct: Boolean(directAuth), bases: MOKORI_BASES.length },
     noticeAt: notice.updatedAt,
     github: { configured: Boolean(GITHUB_TOKEN), owner: GITHUB_OWNER, repos: GITHUB_REPOS },
     time: new Date().toISOString()
@@ -358,79 +477,120 @@ app.post("/api/notice", requireAdmin, async (req, res) => {
   res.json({ ok: true, notice, saved: { file: true, github: gh.ok, githubReason: gh.reason || null } });
 });
 
-// --- ログイン（mokori01 の認証を通してから、このサイトのセッションを発行） ---
+// --- ログイン（1) mokori01 → 2) mokori02 / filterexit → 3) このサイトが直接Firestore照合） ---
 app.post("/api/login", async (req, res) => {
   const username = String((req.body && req.body.username) || "").trim();
   const password = String((req.body && req.body.password) || "");
   if (!username || !password) return res.status(400).json({ error: "ユーザー名とパスワードを入れてください。" });
 
-  let lr;
-  try {
-    lr = await mokoriLogin(username, password);
-  } catch (e) {
+  const limited = loginRateLimited(req, username);
+  if (limited) {
+    const waitSec = Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (Date.now() - limited[0])) / 1000));
+    res.setHeader("Retry-After", String(waitSec));
+    return res.status(429).json({
+      error: `ログインの失敗が続いています。${Math.ceil(waitSec / 60)}分後にもう一度試してください。`
+    });
+  }
+
+  const baseResult = await baseClient.login(username, password);
+
+  // ① 本体（mokori01 / mokori02 / filterexit）が答えた
+  if (baseResult.kind === "rejected") {
+    noteLoginFailure(req, username);
+    return res
+      .status(baseResult.status)
+      .json({ error: baseResult.body.error || "ログインに失敗しました。", via: baseResult.base });
+  }
+
+  if (baseResult.kind === "ok") {
+    let tok;
+    try {
+      tok = await exchangeCustomToken(baseResult.body.token);
+    } catch (e) {
+      return res.status(500).json({ error: "IDトークンの取得に失敗しました。", detail: e.message, via: baseResult.base });
+    }
+
+    const uid = uidFromIdToken(tok.idToken);
+    if (!uid || !(await isAdminUid(uid))) {
+      noteLoginFailure(req, username);
+      return res.status(403).json({ error: "このアカウントは管理者ではありません。", via: baseResult.base });
+    }
+
+    const remote = await remoteAdminCheck(baseResult.base, tok.idToken);
+    if (remote.forbidden) {
+      noteLoginFailure(req, username);
+      return res.status(403).json({ error: "このアカウントは管理者ではありません。", via: baseResult.base });
+    }
+
+    clearLoginFailures(req, username);
+    const sid = issueSid({ u: baseResult.body.username });
+    const rec = {
+      uid,
+      username: (baseResult.body && baseResult.body.username) || username,
+      sessionBlob: baseResult.body.session,
+      idToken: tok.idToken,
+      idTokenExp: Date.now() + (tok.expiresIn - 120) * 1000,
+      authSource: baseResult.base,
+      exp: Date.now() + SESSION_TTL_MS
+    };
+    sessions.set(sid.split(".")[0], rec);
+    setSessionCookie(req, res, sid);
+    return res.json({ ok: true, username: rec.username, admin: true, via: baseResult.base });
+  }
+
+  // ② 全部の本体につながらない → このサイトが直接 Firestore を照合する
+  if (directAuth) {
+    const d = await directAuth.login(username, password);
+
+    if (d.kind === "ok") {
+      // 本体が戻ってきたときのために IDトークンも作っておく（できなくてもログインは成立）
+      let idToken = null;
+      let idTokenExp = 0;
+      try {
+        const customToken = await firebaseAuth.createCustomToken(d.uid, { username: d.username });
+        const t = await exchangeCustomToken(customToken);
+        idToken = t.idToken;
+        idTokenExp = Date.now() + (t.expiresIn - 120) * 1000;
+      } catch (e) {
+        console.warn("[login] 直接認証の IDトークン作成をスキップ:", e.message);
+      }
+
+      clearLoginFailures(req, username);
+      const sid = issueSid({ u: d.username });
+      sessions.set(sid.split(".")[0], {
+        uid: d.uid,
+        username: d.username,
+        sessionBlob: null,
+        idToken,
+        idTokenExp,
+        authSource: "direct",
+        exp: Date.now() + SESSION_TTL_MS
+      });
+      setSessionCookie(req, res, sid);
+      return res.json({ ok: true, username: d.username, admin: true, via: "direct" });
+    }
+
+    if (d.kind === "rejected") {
+      noteLoginFailure(req, username);
+      return res.status(d.status).json({ error: d.error, via: "direct" });
+    }
+
     return res.status(503).json({
-      error: "mokori01 につながりません（いま落ちている可能性があります）。一度ログインできていれば、そのままログイン状態を使えます。",
-      detail: e.message
-    });
-  }
-  if (!lr.ok) {
-    return res.status(lr.status === 500 ? 503 : lr.status).json({ error: lr.body.error || "ログインに失敗しました。" });
-  }
-
-  let tok;
-  try {
-    tok = await exchangeCustomToken(lr.body.token);
-  } catch (e) {
-    return res.status(500).json({ error: "IDトークンの取得に失敗しました。", detail: e.message });
-  }
-
-  // 管理者かどうかを mokori01 に確かめる
-  let summary = null;
-  try {
-    const r = await fetch(`${MOKORI_BASE}/api/admin/summary`, {
-      headers: { Authorization: `Bearer ${tok.idToken}` },
-      signal: AbortSignal.timeout(15000)
-    });
-    summary = { ok: r.ok, status: r.status };
-  } catch (_) {
-    summary = { ok: false, status: 0 };
-  }
-  const uidOk = true; // ここでは uid を直接使わない（mokori01 の判定を優先）
-  if (!summary.ok) {
-    return res.status(403).json({
-      error: "このアカウントは管理者ではありません（mokori01 の判定：" + (summary.status || "通信不可") + "）。"
+      error:
+        "いまはログインできません。もこり本体が停止中で、直接の認証もデータベースに届きませんでした。少し待ってからもう一度試してください。",
+      detail: d.detail,
+      attempts: baseResult.attempts
     });
   }
 
-  // Googleから受け取ったIDトークンの payload から uid を読む（署名検証は不要：自分で交換したもの）
-  let payload = {};
-  try {
-    payload = JSON.parse(Buffer.from(String(tok.idToken).split(".")[1], "base64url").toString("utf8"));
-  } catch (_) {}
-  const uid = payload.user_id || payload.sub || null;
-  // ⚠ 以前は uid が読めないと KAMO_ADMIN_UID にフォールバックしていた（＝管理者になれた）
-  if (!uid || !(await isAdminUid(uid))) {
-    return res.status(403).json({ error: "このアカウントは管理者ではありません。" });
-  }
-
-  const sid = issueSid({ u: lr.body.username });
-  const rec = {
-    uid,
-    username: payload.name || lr.body.username,
-    sessionBlob: lr.body.session,
-    idToken: tok.idToken,
-    idTokenExp: Date.now() + (tok.expiresIn - 120) * 1000,
-    exp: Date.now() + SESSION_TTL_MS
-  };
-  sessions.set(sid.split(".")[0], rec);
-
-  res.setHeader(
-    "Set-Cookie",
-    `mka_session=${encodeURIComponent(sid)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${
-      req.headers["x-forwarded-proto"] === "https" ? "; Secure" : ""
-    }`
-  );
-  res.json({ ok: true, username: lr.body.username, admin: true });
+  // ③ 直接認証の設定が無い
+  return res.status(503).json({
+    error:
+      "もこり本体（" +
+      MOKORI_BASES.join(" / ") +
+      "）につながりません。直接認証（FIREBASE_SERVICE_ACCOUNT）が未設定のため、いまはログインできません。お知らせの配信は動いています。",
+    attempts: baseResult.attempts
+  });
 });
 
 app.post("/api/logout", (req, res) => {
@@ -443,66 +603,82 @@ app.post("/api/logout", (req, res) => {
 app.get("/api/whoami", async (req, res) => {
   const s = currentSession(req);
   if (!s) return res.json({ ok: false });
-  res.json({ ok: true, username: s.username, admin: await isAdminUid(s.uid) });
+  res.json({ ok: true, username: s.username, admin: await isAdminUid(s.uid), via: s.authSource || null });
 });
 
-// --- mokori01 の状態 ---
+// --- 本体の状態（候補を順に見て、起きているものを報告） ---
 app.get("/api/mokori/status", async (req, res) => {
   const t0 = Date.now();
-  try {
-    const r = await fetch(`${MOKORI_BASE}/api/health`, { signal: AbortSignal.timeout(20000) });
-    const j = await r.json().catch(() => null);
-    res.json({ ok: true, up: r.ok, status: r.status, ms: Date.now() - t0, health: j });
-  } catch (e) {
-    res.json({ ok: true, up: false, status: 0, ms: Date.now() - t0, error: e.name });
+  const checks = [];
+  for (const base of MOKORI_BASES) {
+    try {
+      const r = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(8000) });
+      const j = await r.json().catch(() => null);
+      checks.push({ base, up: r.ok, status: r.status, health: r.ok ? j : null });
+      if (r.ok) {
+        return res.json({ ok: true, up: true, base, status: r.status, ms: Date.now() - t0, checks });
+      }
+    } catch (e) {
+      checks.push({ base, up: false, status: 0, error: e.name });
+    }
   }
+  res.json({ ok: true, up: false, base: null, status: 0, ms: Date.now() - t0, checks });
 });
 
-// --- mokori01 への管理API中継（/admin 相当の全機能） ---
+// --- 本体への管理API中継（/admin 相当の全機能） ---
 app.use("/api/admin", requireAdmin, async (req, res) => {
   const s = req.admin && req.admin.sessionBlob !== undefined ? sessions.get(req.admin.sid) : null;
   let token = s ? await validIdToken(s) : null;
   if (!token) token = (String(req.headers.authorization || "").replace(/^Bearer\s+/i, "")) || null;
-  if (!token) return res.status(401).json({ error: "ログインし直してください。" });
-
-  try {
-    const r = await fetch(`${MOKORI_BASE}${req.originalUrl}`, {
-      method: req.method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json"
-      },
-      body: ["GET", "HEAD"].includes(req.method) ? undefined : JSON.stringify(req.body || {}),
-      signal: AbortSignal.timeout(25000)
+  if (!token) {
+    return res.status(401).json({
+      error:
+        req.admin && req.admin.authSource === "direct"
+          ? "いまは本体が停止中のため、この機能は使えません。本体が戻ってから、もう一度ログインしてください。"
+          : "ログインし直してください。",
+      needLogin: !(req.admin && req.admin.authSource === "direct")
     });
-    const text = await r.text();
-    res.status(r.status).type(r.headers.get("content-type") || "application/json").send(text);
-  } catch (e) {
-    res.status(503).json({ error: "mokori01 に届きませんでした。", detail: e.message });
   }
+
+  const init = {
+    method: req.method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: ["GET", "HEAD"].includes(req.method) ? undefined : JSON.stringify(req.body || {})
+  };
+  const r = await baseClient.firstOk(req.originalUrl, init, 25000);
+  if (!r.ok) {
+    return res.status(503).json({
+      error: "もこり本体に届きませんでした。",
+      attempts: r.attempts
+    });
+  }
+  const text = await r.response.text();
+  res
+    .status(r.response.status)
+    .type(r.response.headers.get("content-type") || "application/json")
+    .send(text);
 });
 
 // /admin 相当の画面（本体が生きているとき）
 app.get("/full", async (req, res) => {
-  try {
-    const r = await fetch(`${MOKORI_BASE}/admin.html`, { signal: AbortSignal.timeout(15000) });
-    if (!r.ok) throw new Error(String(r.status));
-    const html = await r.text();
-    // 管理画面のAPIはこのサイト経由（/api/admin/*）に向ける
-    res.type("html").send(html);
-  } catch (e) {
-    res
+  const r = await baseClient.firstOk("/admin.html", {}, 15000);
+  if (!r.ok) {
+    return res
       .status(503)
       .type("html")
       .send(
         `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
          <body style="font-family:-apple-system,sans-serif;padding:24px;background:#0f172a;color:#e2e8f0">
-         <h2>いま mokori01 につながりません</h2>
-         <p>全機能の管理画面は mokori01 が動いているときだけ開けます。<br>
-         緊急のお知らせは、このサイトのトップから出せます。</p>
+         <h2>いまもこり本体につながりません</h2>
+         <p>全機能の管理画面は本体（mokori01 / mokori02 / filterexit）が動いているときだけ開けます。<br>
+         緊急のお知らせとコード編集は、このサイトのトップからそのまま使えます。</p>
          <p><a href="/" style="color:#7dd3fc">← mokori-admin に戻る</a></p></body>`
       );
   }
+  res.type("html").send(await r.response.text());
 });
 
 // --- コード編集（GitHub） ---

@@ -10,7 +10,14 @@ services:
     envVars:
       - key: MOKORI_BASE
         value: https://mokori01.onrender.com
-      # 「かも」のログインは mokori01 の /api/login で確認する
+      # 本体が落ちているときにログインを試す予備（先頭から順）
+      - key: MOKORI_MIRRORS
+        value: https://mokori02.onrender.com,https://filterexit.onrender.com
+      # 予備も全滅したとき、このサイトが直接 Firestore を照合して管理者ログインする
+      # 値は mokori01 と同じサービスアカウントJSON（Sync: false のため手入力）
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      # 「かも」のログイン確認に使う Firebase Web API キー
       - key: MOKORI_FIREBASE_API_KEY
         sync: false
       # コード編集（GitHub API）。ブラウザには絶対に出さない

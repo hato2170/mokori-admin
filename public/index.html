@@ -95,10 +95,19 @@
   <label class="field"><span>パスワード</span><input type="password" id="loginPass" autocomplete="current-password"></label>
   <button class="btn primary" id="loginBtn">ログイン</button>
   <p class="note" style="margin:10px 0 0;">
-    認証は mokori01 のログインを使います。mokori01 が落ちているときは、すでにログインしたことのある端末でのみ、
-    そのまま管理画面を使えます。
+    本体（mokori01 → mokori02 → filterexit）の順にログインを試し、全部落ちているときはこのサイトが直接データベースと照合するので、
+    本体が止まっていても「かも」でログインできます。
   </p>
   <p class="note err" id="loginErr" style="margin:6px 0 0;"></p>
+</div>
+
+<!-- 本体停止中の案内 -->
+<div class="card hidden" id="outageBanner" style="border-color:#f87171;">
+  <h2 style="color:#fca5a5;">⚠ 本体が停止中です</h2>
+  <p class="note" style="margin:6px 0 0;color:#fecaca;">
+    いまは「緊急お知らせ」と「コード編集（GitHubへの保存）」だけがこのサイト単体で使えます。
+    全機能の管理画面（BAN・停止・予備サーバーなど）は、本体が戻ってから開いてください。
+  </p>
 </div>
 
 <!-- 本体 -->
@@ -145,7 +154,7 @@
   <!-- 稼働状況 -->
   <section id="tab-status" class="hidden">
     <div class="card">
-      <h2>mokori01 の状態</h2>
+      <h2>本体の状態</h2>
       <div id="mokoriStatus" class="pill"><span class="dot gray"></span>確認中…</div>
       <div id="mokoriDetail" class="note" style="margin-top:8px;"></div>
       <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
@@ -184,8 +193,8 @@
   <!-- 全機能 -->
   <section id="tab-full" class="hidden">
     <div class="card">
-      <h2>mokori01 の管理画面（全機能）</h2>
-      <p class="note">BAN・停止・予備サーバー・お知らせなどを、もこり本体の管理画面でまとめて変えられます。mokori01 が動いているときだけ開けます。</p>
+      <h2>本体の管理画面（全機能）</h2>
+      <p class="note">BAN・停止・予備サーバー・お知らせなどを、もこり本体の管理画面でまとめて変えられます。本体（mokori01 / mokori02 / filterexit）が動いているときだけ開けます。</p>
       <a class="btn primary" href="/full" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block;margin-top:8px;">管理画面を開く</a>
     </div>
   </section>
@@ -238,7 +247,6 @@
     loadNotice();
     checkMokori();
   }
-
   $("loginBtn").addEventListener("click", function () {
     var u = $("loginUser").value.trim();
     var p = $("loginPass").value;
@@ -358,19 +366,22 @@
     api("/api/mokori/status").then(function (j) {
       var el = $("mokoriStatus");
       if (j.up) {
-        el.innerHTML = '<span class="dot blue"></span>mokori01 は動いています（' + (j.ms || 0) + " ms）";
+        el.innerHTML = '<span class="dot blue"></span>本体は動いています（' + (j.base || "") + ' / ' + (j.ms || 0) + " ms）";
       } else {
-        el.innerHTML = '<span class="dot red"></span>mokori01 につながりません（HTTP ' + (j.status || 0) + "）";
+        el.innerHTML = '<span class="dot red"></span>本体につながりません（' + ((j.checks || []).length) + " 台とも応答なし）";
       }
+      $("outageBanner").classList.toggle("hidden", !!j.up);
       var h = j.health || {};
       $("mokoriDetail").textContent = j.up
         ? "登録: " + (h.registrationOpen ? "受付中" : "停止中") + " / メンテ: " + (h.maintenance ? "中" : "なし") +
           " / DB: " + (h.dbOk === false ? "停止" : h.dbDegraded ? "混雑" : "OK") + " / Uptime " + Math.round((h.uptimeSec || 0) / 60) + "分"
-        : "落ちているときは、このサイトの「緊急お知らせ」だけが使えます。";
+        : "本体停止中のため、緊急お知らせ・コード編集モードで動いています。";
     });
     api("/api/health").then(function (j) {
       $("selfInfo").textContent = "このサイト: " + location.host + " / お知らせ最終更新: " + (j.noticeAt || "まだなし") +
-        " / GitHub: " + (j.github && j.github.configured ? "設定済み" : "未設定（コード編集は使えません）");
+        " / GitHub: " + (j.github && j.github.configured ? "設定済み" : "未設定（コード編集は使えません）") +
+        " / 本体停止時の直接認証: " + (j.auth && j.auth.direct ? "使えます" : "未設定") +
+        " / ログイン候補: " + ((j.loginBases || []).join(" → ") || "-");
     });
   }
   $("recheckBtn").addEventListener("click", checkMokori);

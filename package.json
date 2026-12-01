@@ -1,17 +1,19 @@
 {
   "name": "mokori-admin",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "もこりの管理サイト（mokori01が落ちていても緊急お知らせを出す／コード編集＆デプロイ）",
+  "description": "もこりの管理サイト（mokori01が落ちていてもログイン・緊急お知らせ・コード編集＆デプロイ）",
   "main": "server.js",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/smoke.test.js"
+    "test": "node tests/direct-auth.test.js && node tests/smoke.test.js"
   },
   "dependencies": {
-    "express": "^4.19.2"
+    "bcryptjs": "^3.0.2",
+    "express": "^4.19.2",
+    "firebase-admin": "^13.5.0"
   }
 }

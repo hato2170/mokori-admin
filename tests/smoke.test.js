@@ -28,7 +28,8 @@ async function main() {
       NOTICE_FILE,
       SESSION_SECRET: "test-secret",
       GITHUB_TOKEN: "",
-      MOKORI_BASE: "http://127.0.0.1:1" // 届かない先（落ちている想定）
+      MOKORI_BASE: "http://127.0.0.1:1", // 届かない先（落ちている想定）
+      MOKORI_MIRRORS: ""
     },
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -49,6 +50,7 @@ async function main() {
   check("ok:true", h.ok === true);
   check("service=mokori-admin", h.service === "mokori-admin");
   check("github未設定を報告", h.github && h.github.configured === false);
+  check("直接認証は未設定（サービスアカウントなし）", h.auth && h.auth.direct === false);
 
   console.log("\n[2] トップページ");
   const home = await fetch(BASE + "/");
@@ -81,11 +83,12 @@ async function main() {
   const repos = await fetch(BASE + "/api/github/repos");
   check("401（未ログイン）", repos.status === 401);
 
-  console.log("\n[7] mokori01が落ちているときの状態");
+  console.log("\n[7] 本体が落ちているときの状態");
   const st = await (await fetch(BASE + "/api/mokori/status")).json();
   check("up=false", st.up === false);
+  check("候補を全部見た", Array.isArray(st.checks) && st.checks.length === 1, JSON.stringify(st.checks));
 
-  console.log("\n[8] ログインは本体が落ちていると503で案内");
+  console.log("\n[8] ログインは本体が落ちていると503で案内（直接認証も未設定）");
   const lg = await fetch(BASE + "/api/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -93,7 +96,8 @@ async function main() {
   });
   const lj = await lg.json();
   check("503", lg.status === 503);
-  check("案内文がある", /mokori01/.test(lj.error || ""));
+  check("案内文がある", /つながりません/.test(lj.error || ""), lj.error);
+  check("直接認証が未設定と伝える", /FIREBASE_SERVICE_ACCOUNT/.test(lj.error || ""));
 
   console.log("\n[9] /full は本体が落ちていると案内ページ");
   const full = await fetch(BASE + "/full");
@@ -118,7 +122,7 @@ async function main() {
   );
   const PORT2 = PORT + 1;
   const child2 = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
-    env: { ...process.env, PORT: String(PORT2), NOTICE_FILE, SESSION_SECRET: "test-secret", GITHUB_TOKEN: "", MOKORI_BASE: "http://127.0.0.1:1" },
+    env: { ...process.env, PORT: String(PORT2), NOTICE_FILE, SESSION_SECRET: "test-secret", GITHUB_TOKEN: "", MOKORI_BASE: "http://127.0.0.1:1", MOKORI_MIRRORS: "" },
     stdio: ["ignore", "pipe", "pipe"]
   });
   child2.stdout.on("data", () => {});
@@ -138,6 +142,113 @@ async function main() {
   check("本文がそのまま", n2.message === "いまもこりがつながりません。少し待ってから開き直してください。");
   check("title=サーバー停止中", n2.title === "サーバー停止中");
   child2.kill();
+
+  // ---- 本体の予備（ミラー）へのフォールバックを実HTTPで確認 ----
+  console.log("\n[11] mokori01が死んでいても予備（MOKORI_MIRRORS）でログインを試す");
+  const http = require("http");
+  const stubPort = PORT + 2;
+  const stubHits = [];
+  const stub = http.createServer((req, res) => {
+    stubHits.push(req.url);
+    if (req.url === "/api/health") {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false }));
+      return;
+    }
+    if (req.url === "/api/login") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        let u = "";
+        try { u = JSON.parse(body || "{}").username || ""; } catch (_) {}
+        if (u === "kamo") {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "処理が混み合っています" }));
+        } else {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "ユーザー名またはパスワードが違います。" }));
+        }
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => stub.listen(stubPort, "127.0.0.1", r));
+
+  const PORT3 = PORT + 3;
+  const child3 = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
+    env: {
+      ...process.env,
+      PORT: String(PORT3),
+      NOTICE_FILE: NOTICE_FILE + ".3",
+      SESSION_SECRET: "test-secret",
+      GITHUB_TOKEN: "",
+      MOKORI_BASE: "http://127.0.0.1:1",
+      MOKORI_MIRRORS: `http://127.0.0.1:${stubPort}`
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  child3.stdout.on("data", () => {});
+  child3.stderr.on("data", (d) => process.stderr.write(d));
+  let up3 = false;
+  for (let i = 0; i < 50; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${PORT3}/api/health`);
+      if (r.ok) { up3 = true; break; }
+    } catch (_) {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  check("3つ目のサーバー起動", up3);
+
+  const h3 = await (await fetch(`http://127.0.0.1:${PORT3}/api/health`)).json();
+  check("ログイン候補が2台", (h3.loginBases || []).length === 2, JSON.stringify(h3.loginBases));
+  check("予備が候補に入っている", JSON.stringify(h3.loginBases).includes(String(stubPort)));
+
+  const m1 = await fetch(`http://127.0.0.1:${PORT3}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "tester", password: "xx" })
+  });
+  const m1j = await m1.json();
+  check("予備が401を返したら401（503にしない）", m1.status === 401, String(m1.status));
+  check("予備に届いている", m1j.via && m1j.via.includes(String(stubPort)), JSON.stringify(m1j.via));
+
+  const m2 = await fetch(`http://127.0.0.1:${PORT3}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "kamo", password: "xx" })
+  });
+  check("全部ダメ + 直接認証なし → 503", m2.status === 503, String(m2.status));
+
+  console.log("\n[12] 連打対策（同じ相手・同じ名前で10回失敗 → 429）");
+  let lastStatus = 0;
+  for (let i = 0; i < 10; i++) {
+    const r = await fetch(`http://127.0.0.1:${PORT3}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "brute", password: "bad" + i })
+    });
+    lastStatus = r.status;
+  }
+  check("10回目までは401", lastStatus === 401, String(lastStatus));
+  const blocked = await fetch(`http://127.0.0.1:${PORT3}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "brute", password: "bad-final" })
+  });
+  check("11回目は429", blocked.status === 429, String(blocked.status));
+  check("Retry-After がある", Boolean(blocked.headers.get("retry-after")));
+  const otherUser = await fetch(`http://127.0.0.1:${PORT3}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "another", password: "bad" })
+  });
+  check("別の名前はブロックされない", otherUser.status === 401, String(otherUser.status));
+
+  child3.kill();
+  await new Promise((r) => stub.close(r));
+  try { fs.unlinkSync(NOTICE_FILE + ".3"); } catch (_) {}
 
   try { fs.unlinkSync(NOTICE_FILE); } catch (_) {}
 
