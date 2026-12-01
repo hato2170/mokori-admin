@@ -102,6 +102,29 @@ if (admin && bcrypt && process.env.FIREBASE_SERVICE_ACCOUNT) {
 
 const baseClient = createBaseClient({ bases: MOKORI_BASES, timeoutMs: 8000 });
 
+// 直接認証が「設定されているだけ」でなく「実際にDBに届く」かを起動時に1回だけ確かめる。
+// （管理画面の「使えます」を本当の状態にする。読み取り1回だけ・何も書き換えない）
+let directAuthStatus = { enabled: Boolean(directAuth), dbReachable: null, checkedAt: null };
+async function probeDirectAuth() {
+  if (!directAuth) return;
+  try {
+    const snap = await admin.firestore().collection("users").doc(KAMO_ADMIN_UID).get();
+    directAuthStatus = {
+      enabled: true,
+      dbReachable: true,
+      checkedAt: new Date().toISOString()
+    };
+    console.log(`[mokori-admin] 直接認証の自己診断: DBに届きます（管理者ドキュメント ${snap.exists ? "あり" : "なし"}）`);
+  } catch (e) {
+    directAuthStatus = {
+      enabled: true,
+      dbReachable: false,
+      checkedAt: new Date().toISOString()
+    };
+    console.warn("[mokori-admin] 直接認証の自己診断: DBに届きません:", String(e.message || e).slice(0, 120));
+  }
+}
+
 console.log("[mokori-admin] boot");
 console.log(`[mokori-admin] ログイン候補 = ${MOKORI_BASES.join(" → ")}`);
 console.log(`[mokori-admin] GITHUB_TOKEN = ${GITHUB_TOKEN ? "設定済み" : "未設定（コード編集は使えません）"}`);
@@ -432,7 +455,12 @@ app.get("/api/health", (req, res) => {
     service: "mokori-admin",
     mokoriBase: MOKORI_BASE,
     loginBases: MOKORI_BASES,
-    auth: { direct: Boolean(directAuth), bases: MOKORI_BASES.length },
+    auth: {
+      direct: Boolean(directAuth),
+      directDbReachable: directAuthStatus.dbReachable,
+      directCheckedAt: directAuthStatus.checkedAt,
+      bases: MOKORI_BASES.length
+    },
     noticeAt: notice.updatedAt,
     github: { configured: Boolean(GITHUB_TOKEN), owner: GITHUB_OWNER, repos: GITHUB_REPOS },
     time: new Date().toISOString()
@@ -797,6 +825,7 @@ loadNoticeFromGitHub();
 
 app.listen(PORT, () => {
   console.log(`[mokori-admin] listening on ${PORT}`);
+  probeDirectAuth();
 });
 
 module.exports = app;

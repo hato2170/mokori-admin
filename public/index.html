@@ -380,7 +380,9 @@
     api("/api/health").then(function (j) {
       $("selfInfo").textContent = "このサイト: " + location.host + " / お知らせ最終更新: " + (j.noticeAt || "まだなし") +
         " / GitHub: " + (j.github && j.github.configured ? "設定済み" : "未設定（コード編集は使えません）") +
-        " / 本体停止時の直接認証: " + (j.auth && j.auth.direct ? "使えます" : "未設定") +
+        " / 本体停止時の直接認証: " + (j.auth && j.auth.direct
+          ? (j.auth.directDbReachable === false ? "設定済み（DBに届きません）" : "使えます")
+          : "未設定") +
         " / ログイン候補: " + ((j.loginBases || []).join(" → ") || "-");
     });
   }
