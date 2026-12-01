@@ -114,7 +114,9 @@ async function probeDirectAuth() {
       dbReachable: true,
       checkedAt: new Date().toISOString()
     };
-    console.log(`[mokori-admin] 直接認証の自己診断: DBに届きます（管理者ドキュメント ${snap.exists ? "あり" : "なし"}）`);
+    console.log(
+      `[mokori-admin] 直接認証の自己診断: DBに届きます（管理者ドキュメント ${snap.exists ? "あり" : "なし"} / パスワード ${snap.exists && (snap.data() || {}).passwordHash ? "あり" : "なし"}）`
+    );
   } catch (e) {
     directAuthStatus = {
       enabled: true,
