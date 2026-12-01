@@ -17,10 +17,16 @@ const PORT = process.env.PORT || 10000;
 const MOKORI_BASE = (process.env.MOKORI_BASE || "https://mokori01.onrender.com").replace(/\/+$/, "");
 const FIREBASE_API_KEY = process.env.MOKORI_FIREBASE_API_KEY || "AIzaSyAXv7r2M0q22JLa0s4XcpPomf-KW19CPPE";
 const KAMO_ADMIN_UID = process.env.KAMO_ADMIN_UID || "uaqnYMGGkjbgXWMauTxcrUXUOX13";
-const ADMIN_NAMES = String(process.env.ADMIN_NAMES || "かも,hato2170")
+// ⚠ 2026-12-01: 名前（かも/hato2170）で管理者を判定するのをやめた。
+//   名前は誰でも取れるので、mokori-admin は GitHub への書き込み（＝デプロイ）が
+//   できる危険な権限。管理者は uid だけで決める。
+const ADMIN_UIDS = String(process.env.ADMIN_UIDS || "")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
+if (process.env.ADMIN_NAMES) {
+  console.warn("[mokori-admin] ADMIN_NAMES は無視されます（管理者は uid のみで判定）");
+}
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14日
@@ -228,10 +234,11 @@ async function validIdToken(s) {
   }
 }
 
-async function isAdminUid(uid, name) {
+async function isAdminUid(uid) {
   if (!uid) return false;
-  if (uid === KAMO_ADMIN_UID) return true;
-  return ADMIN_NAMES.includes(String(name || ""));
+  const id = String(uid);
+  if (id === KAMO_ADMIN_UID) return true;
+  return ADMIN_UIDS.includes(id);
 }
 
 async function verifyBearerIdToken(req) {
@@ -258,12 +265,12 @@ async function verifyBearerIdToken(req) {
 
 async function requireAdmin(req, res, next) {
   const s = currentSession(req);
-  if (s && (await isAdminUid(s.uid, s.username))) {
+  if (s && (await isAdminUid(s.uid))) {
     req.admin = s;
     return next();
   }
   const t = await verifyBearerIdToken(req);
-  if (t && (await isAdminUid(t.uid, t.username))) {
+  if (t && (await isAdminUid(t.uid))) {
     req.admin = t;
     return next();
   }
@@ -400,7 +407,11 @@ app.post("/api/login", async (req, res) => {
   try {
     payload = JSON.parse(Buffer.from(String(tok.idToken).split(".")[1], "base64url").toString("utf8"));
   } catch (_) {}
-  const uid = payload.user_id || payload.sub || KAMO_ADMIN_UID;
+  const uid = payload.user_id || payload.sub || null;
+  // ⚠ 以前は uid が読めないと KAMO_ADMIN_UID にフォールバックしていた（＝管理者になれた）
+  if (!uid || !(await isAdminUid(uid))) {
+    return res.status(403).json({ error: "このアカウントは管理者ではありません。" });
+  }
 
   const sid = issueSid({ u: lr.body.username });
   const rec = {
@@ -432,7 +443,7 @@ app.post("/api/logout", (req, res) => {
 app.get("/api/whoami", async (req, res) => {
   const s = currentSession(req);
   if (!s) return res.json({ ok: false });
-  res.json({ ok: true, username: s.username, admin: await isAdminUid(s.uid, s.username) });
+  res.json({ ok: true, username: s.username, admin: await isAdminUid(s.uid) });
 });
 
 // --- mokori01 の状態 ---
